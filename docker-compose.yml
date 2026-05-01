@@ -1,0 +1,98 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: webhook_orchestrator
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      target: dev
+    ports:
+      - "3000:3000"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://app:app@postgres:5432/webhook_orchestrator
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./src:/app/src
+      - ./tsconfig.json:/app/tsconfig.json
+
+  worker:
+    build:
+      context: .
+      target: dev
+    command: npm run worker:dev
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://app:app@postgres:5432/webhook_orchestrator
+      REDIS_URL: redis://redis:6379
+      DOWNSTREAM_ACCOUNTING_URL: http://mock-accounting:4001/orders
+      DOWNSTREAM_CRM_URL: http://mock-crm:4002/contacts
+      DOWNSTREAM_WAREHOUSE_URL: http://mock-warehouse:4003/fulfillment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./src:/app/src
+      - ./tsconfig.json:/app/tsconfig.json
+
+  mock-accounting:
+    image: node:20-alpine
+    working_dir: /mock
+    command: node server.js 4001 accounting
+    volumes:
+      - ./scripts/mock-downstream.js:/mock/server.js
+    ports:
+      - "4001:4001"
+
+  mock-crm:
+    image: node:20-alpine
+    working_dir: /mock
+    command: node server.js 4002 crm
+    volumes:
+      - ./scripts/mock-downstream.js:/mock/server.js
+    ports:
+      - "4002:4002"
+
+  mock-warehouse:
+    image: node:20-alpine
+    working_dir: /mock
+    command: node server.js 4003 warehouse
+    volumes:
+      - ./scripts/mock-downstream.js:/mock/server.js
+    ports:
+      - "4003:4003"
+
+volumes:
+  postgres-data:
